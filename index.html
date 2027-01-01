@@ -13,14 +13,22 @@ body{
 }
 h1{
     text-align:center;
-    padding:20px;
+    padding:15px 10px 5px;
     color:gold;
     letter-spacing:2px;
+    margin-bottom:5px;
+}
+#stageBadge{
+    text-align:center;
+    font-size:15px;
+    color:#ff9800;
+    font-weight:bold;
+    margin-bottom:10px;
 }
 .controls{text-align:center;margin-bottom:15px;}
 button{
-    margin:5px;
-    padding:10px 18px;
+    margin:4px;
+    padding:8px 14px;
     background:#c62828;
     color:#fff;
     border:none;
@@ -29,11 +37,17 @@ button{
     font-weight:bold;
 }
 button:hover{background:#ff9800;}
+button.selected{
+    background:gold;
+    color:#000;
+    box-shadow:0 0 8px gold;
+}
 .container{
     width:95%;
     margin:auto;
     display:flex;
     gap:20px;
+    padding-bottom:30px;
 }
 .matches,.leaderboard{
     background:#111;
@@ -46,57 +60,86 @@ button:hover{background:#ff9800;}
     text-align:center;
     color:gold;
 }
+#matchList{
+    max-height:360px;
+    overflow-y:auto;
+    padding-right:5px;
+}
 .player{
-    margin:6px 0;
+    margin:8px 0;
+    padding:8px;
+    background:#1a1a1a;
+    border-radius:6px;
+    border:1px solid #333;
+}
+.pos-tag{
+    color:gold;
+    font-size:13px;
+    margin-left:8px;
+}
+.info-box{
+    background:#181818;
+    border:1px solid #333;
+    border-radius:6px;
+    padding:8px 10px;
+    margin-bottom:10px;
+    font-size:13px;
+    color:#ddd;
+}
+.q-badge{
+    display:inline-block;
+    background:#2e7d32;
+    color:#fff;
+    font-size:11px;
+    padding:1px 6px;
+    border-radius:3px;
+    margin-left:4px;
 }
 table{
     width:100%;
     border-collapse:collapse;
     text-align:center;
+    font-size:13px;
 }
 th,td{
     border:1px solid #444;
-    padding:6px;
+    padding:5px;
 }
 th{background:#222;color:gold;}
-tr.highlight{background:rgba(255,215,0,0.15);}
+tr.highlight{background:rgba(255,215,0,0.18);}
+tr.qualified-row{background:rgba(46,125,50,0.18);}
 </style>
 </head>
 
 <body>
 
 <h1>Hokage Tournament</h1>
-
+<div id="stageBadge">Stage: LEAGUE</div>
 
 <div class="controls">
-    <button onclick="saveData()">Save</button>
-    <button onclick="loadData()">Load</button>
-    <button onclick="resetData()">Reset</button>
+    <button onclick="saveData(true)">Save</button>
+    <button onclick="loadData(true)">Load</button>
+    <button onclick="resetKnockoutOnly()" style="background:#ef6c00;">Reset Knockout Only (Keep 42 League)</button>
+    <button onclick="resetData()">Full Reset</button>
 </div>
 
 <div class="container">
 
-
  <!-- MATCH -->
 <div class="matches">
-<div class="controls">
-
-</div>
-<hr>
-
 <h2>Auto Generated Matches</h2>
 <div id="matchList"></div>
 
 <hr>
 
 <h2>Active Match</h2>
+<div id="bracketInfo" class="info-box"></div>
 <div id="matchArea"></div>
-    
-  </div> <!-- ✅ matches close here -->
+</div>
     
 <!-- LEADERBOARD -->
 <div class="leaderboard">
-<h2>Leaderboard</h2>
+<h2>Leaderboard (Top 22 Qualify)</h2>
 <table>
 <thead>    
 <tr>
@@ -115,40 +158,11 @@ tr.highlight{background:rgba(255,215,0,0.15);}
 </div>
 
 <script>
-    let stage = "LEAGUE";
+const LOCKED_LEAGUE_MATCHES = 42; // First 42 matches stay protected
 
-    // 🔹 AUTO LEAGUE MATCH STORAGE
+let stage = "LEAGUE";
 let allMatches = [];
 let matchIndex = 0;
-
-    // 🔹 RENDER ALL MATCH LIST
-function renderMatchList(){
-  let box = document.getElementById("matchList");
-  box.innerHTML = "";
-
-  allMatches.forEach((m,i)=>{
-    let div = document.createElement("div");
-    div.style.padding = "6px";
-    div.style.margin = "4px 0";
-    div.style.border = "1px solid #444";
-    div.style.fontSize = "14px";
-
-    if(i === matchIndex){
-      div.style.background = "rgba(255,215,0,0.18)";
-    } else if(i < matchIndex){
-      div.style.opacity = "0.5";
-    }
-
-    div.innerHTML = `
-      <b>Match ${i+1}</b> :
-      ${m.join(" vs ")}
-      ${i < matchIndex ? " ✅" : ""}
-    `;
-
-    box.appendChild(div);
-  });
-}
-
 
 // 🔥 43 PLAYERS
 const players = [
@@ -160,29 +174,110 @@ const players = [
 "Orochimaru","Minato","Small Obito","Small Kakashi"
 ];
 
-let qualified = [];
-let qfWinners = [];
-let sfWinners = [];
-    
-// DATA
+let top22 = [];
+let direct12 = [];
+let playinPool = [];
+let playinQueue = [];
+let playinAdvancers = [];
+
+let round16Pool = [];
+let round16Queue = [];
+let sfPool = [];
+let sfQueue = [];
+let finalPool = [];
+let champion = null;
+
 let data = {};
 players.forEach(p=>{
   data[p]={wins:0,loss:0,points:0,matches:0};
 });
 
-let currentMatch=[];
+let currentMatch = [];
 let positions = [null,null,null,null];
-    
-// SHUFFLE
+
+function getSortedPlayers(){
+  return Object.entries(data)
+    .sort((a,b)=>b[1].points - a[1].points || b[1].wins - a[1].wins);
+}
+
+function updateStageBadge(){
+  const labels = {
+    LEAGUE: "LEAGUE (Top 22 Qualify)",
+    R2_PLAYIN: "ROUND 2 PLAY-IN (10 -> Top 4 for Top 16)",
+    QF16: "QUARTER-FINAL / TOP 16 (4 matches -> Top 2 each = 8)",
+    SF8: "SEMI-FINAL / TOP 8 (2 matches -> Top 2 each = 4)",
+    FINAL4: "GRAND FINAL (4 players -> 1 Champion)",
+    END: "COMPLETED (Champion: " + (champion || "-") + ")"
+  };
+  let el = document.getElementById("stageBadge");
+  if(el) el.innerText = "Stage: " + (labels[stage] || stage);
+}
+
+function renderBracketInfo(){
+  const box = document.getElementById("bracketInfo");
+  if(!box) return;
+
+  if(stage === "LEAGUE"){
+    box.innerHTML = `<b>League Progress:</b> Match ${Math.min(matchIndex+1, allMatches.length)} / ${allMatches.length} (First ${LOCKED_LEAGUE_MATCHES} matches protected) | Top 22 advance.`;
+    return;
+  }
+  if(stage === "R2_PLAYIN"){
+    box.innerHTML = `
+      <b>Direct 12 (Bye):</b> ${direct12.join(", ") || "-"}<br>
+      <b>Play-In Remaining Queue:</b> ${playinQueue.length} players | <b>Advancers (need 4):</b> ${playinAdvancers.join(", ") || "-"}
+    `;
+    return;
+  }
+  if(stage === "QF16"){
+    box.innerHTML = `<b>Top 16 Remaining Queue:</b> ${round16Queue.length} players | <b>SF Pool (need 8):</b> ${sfPool.join(", ") || "-"}`;
+    return;
+  }
+  if(stage === "SF8"){
+    box.innerHTML = `<b>SF Remaining Queue:</b> ${sfQueue.length} players | <b>Finalists (need 4):</b> ${finalPool.join(", ") || "-"}`;
+    return;
+  }
+  if(stage === "FINAL4"){
+    box.innerHTML = `<b>Grand Finalists:</b> ${finalPool.join(", ") || currentMatch.join(", ")}`;
+    return;
+  }
+  box.innerHTML = `<b>Champion:</b> 🏆 ${champion || "-"}`;
+}
+
+function renderMatchList(){
+  let box = document.getElementById("matchList");
+  box.innerHTML = "";
+
+  allMatches.forEach((m,i)=>{
+    let div = document.createElement("div");
+    div.style.padding = "6px";
+    div.style.margin = "4px 0";
+    div.style.border = "1px solid #444";
+    div.style.fontSize = "13px";
+
+    if(i === matchIndex && stage === "LEAGUE"){
+      div.style.background = "rgba(255,215,0,0.18)";
+    } else if(i < matchIndex || stage !== "LEAGUE"){
+      div.style.opacity = "0.55";
+    }
+
+    let lockTag = i < LOCKED_LEAGUE_MATCHES ? " 🔒" : "";
+    div.innerHTML = `
+      <b>Match ${i+1}</b> :
+      ${m.join(" vs ")}
+      ${(i < matchIndex || stage !== "LEAGUE") ? " ✅" : ""}${lockTag}
+    `;
+    box.appendChild(div);
+  });
+}
+
 function shuffle(arr){
   for(let i=arr.length-1;i>0;i--){
     let j=Math.floor(Math.random()*(i+1));
     [arr[i],arr[j]]=[arr[j],arr[i]];
   }
 }
-    // 🔹 GENERATE ALL LEAGUE MATCHES AT ONCE
-function generateAllLeagueMatches(){
 
+function generateAllLeagueMatches(){
   let tempMatches = [];
   let count = {};
   players.forEach(p => count[p] = 0);
@@ -193,7 +288,6 @@ function generateAllLeagueMatches(){
 
     shuffle(pool);
     let match = pool.slice(0,4);
-
     match.forEach(p => count[p]++);
     tempMatches.push(match);
   }
@@ -202,94 +296,201 @@ function generateAllLeagueMatches(){
   matchIndex = 0;
 }
 
-    function startTournament(){
+function startTournament(){
   stage = "LEAGUE";
+  top22 = [];
+  direct12 = [];
+  playinPool = [];
+  playinQueue = [];
+  playinAdvancers = [];
+  round16Pool = [];
+  round16Queue = [];
+  sfPool = [];
+  sfQueue = [];
+  finalPool = [];
+  champion = null;
+  currentMatch = [];
+  positions = [null,null,null,null];
+
   generateAllLeagueMatches();
-  matchIndex = 0;
   renderMatchList();
   loadNextMatch();
+  updateStageBadge();
+  renderBracketInfo();
+  saveData(false);
 }
 
-    // 🔹 LOAD NEXT PRE-GENERATED MATCH
 function loadNextMatch(){
-
   if(matchIndex >= allMatches.length){
- selectTop16();
+    setupOptionBFromTop22();
     return;
   }
 
   currentMatch = allMatches[matchIndex];
   positions = [null,null,null,null];
 
-  renderMatchList();   // 👈 ADD
+  renderMatchList();
   renderMatch();
+  updateStageBadge();
+  renderBracketInfo();
+  saveData(false);
 }
 
-function selectTop16(){
-  let sorted = Object.entries(data)
-    .sort((a,b)=>b[1].points - a[1].points || b[1].wins - a[1].wins);
+function setupOptionBFromTop22(){
+  const sorted = getSortedPlayers().map(e => e[0]);
+  top22 = sorted.slice(0, 22);
+  direct12 = top22.slice(0, 12);
+  playinPool = top22.slice(12, 22);
 
-  qualified = sorted.slice(0,16).map(e=>e[0]);
+  playinQueue = [...playinPool];
+  shuffle(playinQueue);
+  playinAdvancers = [];
 
-  stage = "QF";
-  alert("🔥 TOP 16 QUALIFIED");
-  loadKnockoutMatch();
+  stage = "R2_PLAYIN";
+  alert("🔥 TOP 22 QUALIFIED (42 League matches preserved)! Starting Round 2 Play-In.");
+  loadStageMatch();
 }
 
-    
+function loadStageMatch(){
+  positions = [null,null,null,null];
 
+  if(stage === "R2_PLAYIN"){
+    if(playinQueue.length >= 4 && playinAdvancers.length < 4 && (playinQueue.length > 2)){
+      currentMatch = playinQueue.splice(0, 4);
+      updateStageBadge();
+      renderBracketInfo();
+      renderMatch();
+      saveData(false);
+      return;
+    }
+
+    const rankedPlayin = getSortedPlayers().map(e=>e[0]).filter(p => playinPool.includes(p));
+    for(const p of rankedPlayin){
+      if(playinAdvancers.length >= 4) break;
+      if(!playinAdvancers.includes(p)) playinAdvancers.push(p);
+    }
+
+    round16Pool = [...direct12, ...playinAdvancers.slice(0, 4)];
+    round16Queue = [...round16Pool];
+    shuffle(round16Queue);
+    sfPool = [];
+
+    stage = "QF16";
+    alert("✅ Top 16 set (12 Direct + 4 Play-In). Starting QF matches!");
+    loadStageMatch();
+    return;
+  }
+
+  if(stage === "QF16"){
+    if(round16Queue.length >= 4){
+      currentMatch = round16Queue.splice(0, 4);
+      updateStageBadge();
+      renderBracketInfo();
+      renderMatch();
+      saveData(false);
+      return;
+    }
+
+    sfQueue = [...sfPool];
+    shuffle(sfQueue);
+    finalPool = [];
+
+    stage = "SF8";
+    alert("⚡ Top 8 Semi-Finalists ready! (2 matches, Top 2 each advance)");
+    loadStageMatch();
+    return;
+  }
+
+  if(stage === "SF8"){
+    if(sfQueue.length >= 4){
+      currentMatch = sfQueue.splice(0, 4);
+      updateStageBadge();
+      renderBracketInfo();
+      renderMatch();
+      saveData(false);
+      return;
+    }
+
+    stage = "FINAL4";
+    currentMatch = finalPool.slice(0, 4);
+    updateStageBadge();
+    renderBracketInfo();
+    renderMatch();
+    saveData(false);
+    return;
+  }
+
+  if(stage === "FINAL4"){
+    currentMatch = finalPool.slice(0, 4);
+    updateStageBadge();
+    renderBracketInfo();
+    renderMatch();
+    saveData(false);
+  }
+}
 
 function renderMatch(){
-
-
   let area = document.getElementById("matchArea");
-  area.innerHTML="";
+  area.innerHTML = "";
+
+  if(!currentMatch || currentMatch.length === 0){
+    if(stage === "END"){
+      area.innerHTML = `<h3 style='color:gold;text-align:center;'>🏆 CHAMPION: ${champion}</h3>`;
+    }
+    return;
+  }
+
+  const icons = ["🥇 1st", "🥈 2nd", "🥉 3rd", "😵 4th"];
 
   currentMatch.forEach(p=>{
+    let assignedIdx = positions.indexOf(p);
+    let tag = assignedIdx !== -1 ? `<span class="pos-tag">(${icons[assignedIdx]})</span>` : "";
+
+    let btns = "";
+    for(let i=0;i<4;i++){
+      let cls = (assignedIdx === i) ? "selected" : "";
+      btns += `<button class="${cls}" onclick="assign('${p}',${i})">${icons[i]}</button>`;
+    }
+
     area.innerHTML += `
       <div class="player">
-        <b>${p}</b><br>
-        <button onclick="assign('${p}',0)">🥇</button>
-        <button onclick="assign('${p}',1)">🥈</button>
-        <button onclick="assign('${p}',2)">🥉</button>
-        <button onclick="assign('${p}',3)">😵</button>
+        <b>${p}</b> ${tag}<br>
+        ${btns}
       </div>
     `;
   });
 
-  area.innerHTML += `<br><button onclick="finalize()">Set Result ✔️</button>`;
+  area.innerHTML += `
+    <br>
+    <button onclick="clearPositions()" style="background:#555;">Clear Selection</button>
+    <button onclick="finalize()" style="background:#2e7d32;">Set Result ✔️</button>
+  `;
 }
 
-
-    function assign(player,pos){
-  if(positions.includes(player)){
-    alert(player+" already assigned ❌");
-    return;
-  }
-  if(positions[pos]){
-    alert("Position already taken ❌");
-    return;
-  }
+function assign(player,pos){
+  let oldPos = positions.indexOf(player);
+  if(oldPos !== -1) positions[oldPos] = null;
   positions[pos] = player;
-  alert(player+" assigned to position "+(pos+1));
+  renderMatch();
 }
 
-   function finalize(){
+function clearPositions(){
+  positions = [null,null,null,null];
+  renderMatch();
+}
 
-  if(currentMatch.length === 0){
+function finalize(){
+  if(!currentMatch || currentMatch.length === 0){
     alert("No active match ❌");
     return;
   }
-
   if(positions.includes(null)){
-    alert("Sab positions assign karo ❌");
+    alert("Sab 4 positions assign karo ❌");
     return;
   }
 
-  /* 🟡 LEAGUE LOGIC */
-  if(stage === "LEAGUE"){       
+  if(stage === "LEAGUE"){
     const points = [2,1,0,-1];
-
     positions.forEach((p,i)=>{
       data[p].matches++;
       data[p].points += points[i];
@@ -298,49 +499,57 @@ function renderMatch(){
     });
 
     renderBoard();
-    alert("Result Saved ✅");
-
     matchIndex++;
     renderMatchList();
     loadNextMatch();
     return;
   }
 
-  /* 🟠 KNOCKOUT LOGIC */
-  let winner = positions[0];
+  const top2 = [positions[0], positions[1]];
 
-  if(stage === "QF"){
-    qfWinners.push(winner);
+  if(stage === "R2_PLAYIN"){
+    top2.forEach(p => { if(!playinAdvancers.includes(p)) playinAdvancers.push(p); });
+    alert(top2.join(" & ") + " advance to Top 16!");
   }
-  else if(stage === "SF"){
-    sfWinners.push(winner);
+  else if(stage === "QF16"){
+    top2.forEach(p => { if(!sfPool.includes(p)) sfPool.push(p); });
+    alert(top2.join(" & ") + " advance to Semi-Final (Top 8)!");
   }
-  else if(stage === "FINAL"){
-    alert("🏆 CHAMPION : " + winner);
-    document.getElementById("matchArea").innerHTML = "";
+  else if(stage === "SF8"){
+    top2.forEach(p => { if(!finalPool.includes(p)) finalPool.push(p); });
+    alert(top2.join(" & ") + " advance to Grand Final!");
+  }
+  else if(stage === "FINAL4"){
+    champion = positions[0];
     stage = "END";
+    currentMatch = [];
+    positions = [null,null,null,null];
+    updateStageBadge();
+    renderBracketInfo();
+    renderMatch();
+    saveData(false);
+    alert("🏆 CHAMPION: " + champion + " 🏆");
     return;
   }
 
   currentMatch = [];
-  positions = [null,null,null,null];
-  loadKnockoutMatch();
+  loadStageMatch();
 }
 
-
-// LEADERBOARD
 function renderBoard(){
-  let tbody=document.getElementById("board");
-  tbody.innerHTML="";
-  let sorted=Object.entries(data)
-    .sort((a,b)=>b[1].points-a[1].points||b[1].wins-a[1].wins);
+  let tbody = document.getElementById("board");
+  tbody.innerHTML = "";
+  let sorted = getSortedPlayers();
 
   sorted.forEach((e,i)=>{
-    let tr=document.createElement("tr");
-    if(i===0)tr.classList.add("highlight");
+    let tr = document.createElement("tr");
+    if(i===0) tr.classList.add("highlight");
+    else if(i < 22) tr.classList.add("qualified-row");
+
+    let badge = i < 22 ? `<span class="q-badge">Q</span>` : "";
     tr.innerHTML=`
       <td>${i+1}</td>
-      <td>${e[0]} ${i===0?"✔️":""}</td>
+      <td>${e[0]} ${i===0?"✔️":""} ${badge}</td>
       <td>${e[1].wins}</td>
       <td>${e[1].loss}</td>
       <td>${e[1].points}</td>
@@ -349,96 +558,127 @@ function renderBoard(){
   });
 }
 
-// SAVE / LOAD / RESET
-function saveData(){
-
+function saveData(showAlert = false){
   let state = {
     data,
     allMatches,
     matchIndex,
     stage,
-    qualified,
-    qfWinners,
-    sfWinners,
+    top22,
+    direct12,
+    playinPool,
+    playinQueue,
+    playinAdvancers,
+    round16Pool,
+    round16Queue,
+    sfPool,
+    sfQueue,
+    finalPool,
+    champion,
     currentMatch,
     positions
   };
-
   localStorage.setItem("hokageState", JSON.stringify(state));
-  alert("Tournament Saved ✅");
+  if(showAlert) alert("Tournament Saved ✅");
 }
 
-function loadData(){
-
+function loadData(showAlert = false){
   let raw = localStorage.getItem("hokageState");
   if(!raw){
-    alert("No saved tournament ❌");
+    if(showAlert) alert("No saved tournament ❌");
     return;
   }
 
   let state = JSON.parse(raw);
 
-  data         = state.data;
-  allMatches   = state.allMatches;
-  matchIndex   = state.matchIndex;
-  stage        = state.stage;
-  qualified    = state.qualified;
-  qfWinners    = state.qfWinners;
-  sfWinners    = state.sfWinners;
-  currentMatch = state.currentMatch;
-  positions    = state.positions;
+  data            = state.data || data;
+  allMatches      = state.allMatches || [];
+  matchIndex      = Math.max(state.matchIndex || 0, LOCKED_LEAGUE_MATCHES);
+  if(allMatches.length > 0 && (state.matchIndex || 0) < LOCKED_LEAGUE_MATCHES){
+    matchIndex = state.matchIndex || 0;
+  }
 
+  stage           = state.stage || "LEAGUE";
+  if(stage === "QF") stage = "QF16";
+  if(stage === "SF") stage = "SF8";
+  if(stage === "FINAL") stage = "FINAL4";
+
+  top22           = state.top22 || [];
+  direct12        = state.direct12 || [];
+  playinPool      = state.playinPool || [];
+  playinQueue     = state.playinQueue || [];
+  playinAdvancers = state.playinAdvancers || [];
+  round16Pool     = state.round16Pool || state.qualified || [];
+  round16Queue    = state.round16Queue || [];
+  sfPool          = state.sfPool || state.qfWinners || [];
+  sfQueue         = state.sfQueue || [];
+  finalPool       = state.finalPool || state.sfWinners || [];
+  champion        = state.champion || null;
+  currentMatch    = state.currentMatch || [];
+  positions       = state.positions || [null,null,null,null];
+
+  updateStageBadge();
   renderBoard();
   renderMatchList();
+  renderBracketInfo();
 
- if(currentMatch && currentMatch.length === 4){
-  renderMatch();              // resume exact same match
-}else if(stage !== "END"){
-  loadKnockoutMatch();        // only if no active match
+  if(currentMatch && currentMatch.length === 4){
+    renderMatch();
+  }else if(stage !== "END" && stage !== "LEAGUE"){
+    loadStageMatch();
+  }else{
+    renderMatch();
+  }
+
+  if(showAlert) alert("Tournament Resumed 🔁");
 }
 
+// 🔒 Keep first 42 league matches & points; only reset Knockout/Play-In
+function resetKnockoutOnly(){
+  if(!confirm("Pehle 42 league matches safe rahenge. Sirf Knockout/Play-In reset karna hai?")) return;
 
-  alert("Tournament Resumed 🔁");
+  top22 = [];
+  direct12 = [];
+  playinPool = [];
+  playinQueue = [];
+  playinAdvancers = [];
+  round16Pool = [];
+  round16Queue = [];
+  sfPool = [];
+  sfQueue = [];
+  finalPool = [];
+  champion = null;
+  currentMatch = [];
+  positions = [null,null,null,null];
+
+  if(allMatches.length > LOCKED_LEAGUE_MATCHES){
+    matchIndex = LOCKED_LEAGUE_MATCHES;
+    stage = "LEAGUE";
+    loadNextMatch();
+  } else {
+    setupOptionBFromTop22();
+  }
+  saveData(true);
 }
 
 function resetData(){
-  if(!confirm("Reset tournament?"))return;
+  if(!confirm("FULL RESET: Kya aap 42 league matches bhi delete karna chahte hain?")) return;
+  localStorage.removeItem("hokageState");
   players.forEach(p=>{
     data[p]={wins:0,loss:0,points:0,matches:0};
   });
-  localStorage.removeItem("hokageState");
+  startTournament();
   renderBoard();
 }
 
 renderBoard();
 
-    if (localStorage.getItem("hokageState")) {
-  loadData();          // 🔁 refresh pe resume
+if (localStorage.getItem("hokageState")) {
+  loadData(false);
 } else {
-  startTournament();   // 🆕 first time auto generate matches
+  startTournament();
 }
-   function loadKnockoutMatch(){
-
-  let source;
-
-  if(stage === "QF") source = qualified;
-  else if(stage === "SF") source = qfWinners;
-  else if(stage === "FINAL") source = sfWinners;
-
-  if(source.length < 4){
-    if(stage === "QF"){ stage="SF"; loadKnockoutMatch(); }
-    else if(stage === "SF"){ stage="FINAL"; loadKnockoutMatch(); }
-    return;
-  }
-
-  shuffle(source);
-  currentMatch = source.splice(0,4);
-  positions = [null,null,null,null];
-  renderMatch();
-}
-    
 </script>
 
 </body>
 </html>
-
